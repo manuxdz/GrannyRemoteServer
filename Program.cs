@@ -1,8 +1,6 @@
-
 using System.Collections.Concurrent;
 using System.Net.WebSockets;
 using System.Text;
-using System.Text.Json;
 
 var builder = WebApplication.CreateBuilder(args);
 var app = builder.Build();
@@ -52,7 +50,32 @@ app.Map("/connect", async context =>
     }
 });
 
-app.MapGet("/sessions", () =>
-    sessions.Keys.ToArray());
+app.MapGet("/sessions", () => sessions.Keys.ToArray());
+
+// Send a command to a connected game.
+app.MapPost("/command/{sessionId}", async (string sessionId, HttpContext context) =>
+{
+    if (!sessions.TryGetValue(sessionId, out var socket) ||
+        socket.State != WebSocketState.Open)
+    {
+        return Results.NotFound("Session not connected.");
+    }
+
+    using var reader = new StreamReader(context.Request.Body);
+    string command = await reader.ReadToEndAsync();
+
+    if (string.IsNullOrWhiteSpace(command) || command.Length > 2048)
+        return Results.BadRequest("Invalid command.");
+
+    byte[] data = Encoding.UTF8.GetBytes(command);
+
+    await socket.SendAsync(
+        new ArraySegment<byte>(data),
+        WebSocketMessageType.Text,
+        true,
+        CancellationToken.None);
+
+    return Results.Ok("Command sent.");
+});
 
 app.Run();
